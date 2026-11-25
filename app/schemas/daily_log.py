@@ -30,6 +30,7 @@ class DailyLogResponse(BaseModel):
     id: uuid.UUID
     kandang_id: uuid.UUID
     date: datetime.date
+    hari_ke: Optional[int] = None
     pakan: Optional[float]
     minum: Optional[float]
     populasi: Optional[int]

@@ -267,6 +267,11 @@ if __name__ == "__main__":
     asyncio.run(main())
 ```
 
+## Catatan Perhitungan Hari Ke (Siklus Budidaya)
+
+- **Catatan Harian (`/daily-logs`)**: Nilai `hari_ke` dihitung secara dinamis saat query berdasarkan `tanggal_mulai_siklus` kandang (dikonversi ke zona waktu `Asia/Jakarta`). Jika `tanggal_mulai_siklus` belum diatur (kosong), `hari_ke` bernilai `null` (pada API response) atau string kosong `""` (pada ekspor CSV).
+- **Sensor Data Telemetri (`/sensor-data`)**: `get_hari_ke` pada pembacaan sensor IoT memakai fallback ke timestamp data sensor pertama jika `tanggal_mulai_siklus` belum diatur.
+
 ## License
 
 MIT

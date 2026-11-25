@@ -1,9 +1,10 @@
 import io
 import csv
+import zoneinfo
 from fastapi.responses import StreamingResponse
 import uuid
 from typing import Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -685,36 +686,57 @@ async def export_sensor_data_csv(
     db: AsyncSession = Depends(get_db),
 ):
     service = SensorDataService(db)
-    items = await service.get_all_for_export(kandang.id, start_time, end_time)
+    items, class_map = await service.get_all_for_export(kandang.id, start_time, end_time)
 
     output = io.StringIO()
     output.write("\ufeff")  # UTF-8 BOM
     writer = csv.writer(output, delimiter=",")
     writer.writerow([
-        "Waktu",
+        "Tanggal",
+        "Jam",
         "Hari Ke",
-        "Suhu (C)",
-        "Kelembaban (%)",
-        "Amoniak (ppm)",
-        "Kematian",
-        "Populasi",
+        "Suhu",
+        "Kelembaban",
+        "Amoniak",
         "Pakan",
         "Minum",
-        "Bobot (g)",
+        "Bobot",
+        "Populasi",
+        "Kematian",
+        "Luas Kandang",
+        "Class",
     ])
 
+    wib_tz = zoneinfo.ZoneInfo("Asia/Jakarta")
+
     for item in items:
+        if item.timestamp:
+            ts = item.timestamp
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+            else:
+                ts = ts.astimezone(timezone.utc)
+            ts_wib = ts.astimezone(wib_tz)
+            tanggal_str = ts_wib.strftime("%Y-%m-%d")
+            jam_str = ts_wib.strftime("%H:%M:%S")
+        else:
+            tanggal_str = ""
+            jam_str = ""
+
         writer.writerow([
-            item.timestamp.strftime("%Y-%m-%d %H:%M:%S") if item.timestamp else "",
+            tanggal_str,
+            jam_str,
             item.hari_ke if item.hari_ke is not None else "",
             f"{item.suhu:.2f}" if item.suhu is not None else "",
             f"{item.kelembaban:.2f}" if item.kelembaban is not None else "",
             f"{item.amoniak:.2f}" if item.amoniak is not None else "",
-            item.death if item.death is not None else "",
-            item.populasi if item.populasi is not None else "",
             item.pakan if item.pakan is not None else "",
             item.minum if item.minum is not None else "",
             item.bobot if item.bobot is not None else "",
+            item.populasi if item.populasi is not None else "",
+            item.death if item.death is not None else "",
+            kandang.luas if kandang.luas is not None else "",
+            class_map.get(item.id, ""),
         ])
 
     k_name = kandang.kode or kandang.nama or "kandang"

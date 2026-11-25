@@ -12,7 +12,7 @@ from app.models.user import User
 from app.models.kandang import Kandang
 from app.schemas.base import BaseResponse, success_response
 from app.schemas.daily_log import DailyLogCreate, DailyLogResponse, DailyLogListResponse
-from app.services.daily_log_service import DailyLogService
+from app.services.daily_log_service import DailyLogService, calculate_hari_ke_daily_log
 from app.api.deps import get_current_user, get_single_kandang_for_user
 
 router = APIRouter()
@@ -32,8 +32,10 @@ async def create_daily_log(
 ):
     service = DailyLogService(db)
     log = await service.create_or_update(data, kandang_id=kandang.id, recorded_by=current_user.id)
+    resp = DailyLogResponse.model_validate(log)
+    resp.hari_ke = calculate_hari_ke_daily_log(log.date, kandang.tanggal_mulai_siklus)
     return success_response(
-        data=DailyLogResponse.model_validate(log),
+        data=resp,
         message="Log harian berhasil disimpan",
     )
 
@@ -58,6 +60,7 @@ async def export_daily_logs_csv(
     writer = csv.writer(output, delimiter=",")
     writer.writerow([
         "Tanggal",
+        "Hari Ke",
         "Pakan (kg)",
         "Minum (L)",
         "Populasi (ekor)",
@@ -67,8 +70,10 @@ async def export_daily_logs_csv(
     ])
 
     for item in logs:
+        hari_ke = calculate_hari_ke_daily_log(item.date, kandang.tanggal_mulai_siklus)
         writer.writerow([
             item.date.strftime("%Y-%m-%d") if item.date else "",
+            hari_ke if hari_ke is not None else "",
             item.pakan if item.pakan is not None else "",
             item.minum if item.minum is not None else "",
             item.populasi if item.populasi is not None else "",
@@ -126,7 +131,9 @@ async def update_daily_log(
     log = await service.update(log_id, kandang.id, data)
     if not log:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Log tidak ditemukan")
-    return success_response(data=DailyLogResponse.model_validate(log), message="Log harian berhasil diperbarui")
+    resp = DailyLogResponse.model_validate(log)
+    resp.hari_ke = calculate_hari_ke_daily_log(log.date, kandang.tanggal_mulai_siklus)
+    return success_response(data=resp, message="Log harian berhasil diperbarui")
 
 
 @router.delete(
@@ -160,8 +167,10 @@ async def get_today_log(
     log = await service.get_today(kandang.id)
     if not log:
         return success_response(data=None, message="Belum ada log hari ini")
+    resp = DailyLogResponse.model_validate(log)
+    resp.hari_ke = calculate_hari_ke_daily_log(log.date, kandang.tanggal_mulai_siklus)
     return success_response(
-        data=DailyLogResponse.model_validate(log),
+        data=resp,
         message="Log harian hari ini berhasil diambil",
     )
 
@@ -182,9 +191,14 @@ async def list_daily_logs(
 ):
     service = DailyLogService(db)
     items, total = await service.get_list(kandang.id, page, per_page, start_date, end_date)
+    response_items = []
+    for item in items:
+        resp = DailyLogResponse.model_validate(item)
+        resp.hari_ke = calculate_hari_ke_daily_log(item.date, kandang.tanggal_mulai_siklus)
+        response_items.append(resp)
     return success_response(
         data=DailyLogListResponse(
-            items=[DailyLogResponse.model_validate(item) for item in items],
+            items=response_items,
             total=total,
             page=page,
             per_page=per_page,

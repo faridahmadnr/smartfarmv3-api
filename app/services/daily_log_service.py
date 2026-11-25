@@ -1,5 +1,6 @@
 import uuid
-from datetime import datetime, date
+import zoneinfo
+from datetime import datetime, date, timezone
 from typing import Optional, List, Dict, Tuple
 
 from sqlalchemy import select, func, desc, asc
@@ -8,6 +9,32 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.daily_log import DailyLog
 from app.models.death_report import DeathReport
 from app.schemas.daily_log import DailyLogCreate
+
+WIB_TZ = zoneinfo.ZoneInfo("Asia/Jakarta")
+
+
+def calculate_hari_ke_daily_log(
+    log_date: Optional[date],
+    tanggal_mulai_siklus: Optional[datetime],
+) -> Optional[int]:
+    """
+    Hitung nilai 'Hari ke-' pada daily log berdasarkan tanggal_mulai_siklus.
+    Rumus: max(1, (log_date - siklus_date).days + 1)
+    - Konversi tanggal_mulai_siklus (UTC) ke Asia/Jakarta SEBELUM .date().
+    - Timestamp tanpa tzinfo dianggap UTC.
+    - Jika tanggal_mulai_siklus kosong -> return None.
+    """
+    if tanggal_mulai_siklus is None or log_date is None:
+        return None
+
+    if tanggal_mulai_siklus.tzinfo is None:
+        siklus_utc = tanggal_mulai_siklus.replace(tzinfo=timezone.utc)
+    else:
+        siklus_utc = tanggal_mulai_siklus.astimezone(timezone.utc)
+
+    siklus_date = siklus_utc.astimezone(WIB_TZ).date()
+    delta_days = (log_date - siklus_date).days
+    return max(1, delta_days + 1)
 
 
 class DailyLogService:
