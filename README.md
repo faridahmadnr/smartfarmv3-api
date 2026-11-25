@@ -178,10 +178,12 @@ Endpoint mandiri untuk pemilik mengelola peternak di bawah naungannya.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | POST | `/api/v1/sensor-data/iot` | Ingest data IoT dari ESP32 (Auth via header `X-API-Key`) |
+| GET | `/api/v1/sensor-data` | Ambil data sensor kandang terpaginasi |
 | GET | `/api/v1/sensor-data/latest` | Ambil data sensor terbaru kandang pengguna (default 4) |
 | GET | `/api/v1/sensor-data/stats` | Statistik pembacaan sensor |
-| GET | `/api/v1/sensor-data/history` | Riwayat data sensor |
-| POST | `/api/v1/sensor-data/manual` | Input data sensor manual (Khusus Admin) |
+| POST | `/api/v1/sensor-data` | Input data sensor manual (Admin, Pemilik, Peternak) |
+| PUT | `/api/v1/sensor-data/{sensor_data_id}/manual` | Update field manual data sensor (Admin, Pemilik, Peternak) |
+| GET | `/api/v1/sensor-data/export/csv` | Ekspor data sensor ke file CSV |
 
 ### Activity Logs
 | Method | Endpoint | Description |

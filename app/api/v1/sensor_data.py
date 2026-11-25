@@ -21,6 +21,7 @@ from app.schemas.sensor_data import (
     SensorDataStats,
 )
 from app.services.sensor_data_service import SensorDataService
+from app.services.kandang_service import KandangService
 from app.api.deps import (
     get_current_user,
     get_iot_auth,
@@ -348,13 +349,13 @@ async def create_sensor_data_iot(
     "",
     response_model=BaseResponse[SensorDataResponse],
     status_code=status.HTTP_201_CREATED,
-    summary="Create Sensor Data (Manual - Admin Only)",
-    description="Manual sensor data input by Admin as fallback when IoT device is offline. Auto-triggers ML predictions.",
+    summary="Create Sensor Data (Manual)",
+    description="Manual sensor data input by Admin, Pemilik, or Peternak as fallback when IoT device is offline. Auto-triggers ML predictions.",
 )
 async def create_sensor_data(
     data: SensorDataCreate,
     request: Request,
-    current_user: User = Depends(require_roles(UserRole.ADMIN)),
+    current_user: User = Depends(require_roles(UserRole.ADMIN, UserRole.PEMILIK, UserRole.PETERNAK)),
     kandang: Kandang = Depends(get_single_kandang_for_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -589,6 +590,15 @@ async def update_manual_fields(
 
     if not sensor_data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Data sensor tidak ditemukan")
+
+    # Validasi akses tenant kandang
+    kandang_service = KandangService(db)
+    kandang = await kandang_service.get_by_id(sensor_data.kandang_id)
+    if not kandang or not kandang_service.check_access(kandang, current_user):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Data sensor tidak ditemukan",
+        )
 
     updated = await sensor_service.update_manual_fields(sensor_data_id, data, current_user.id)
     return success_response(data=SensorDataResponse.model_validate(updated), message="Data manual berhasil diupdate")
