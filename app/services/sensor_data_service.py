@@ -2,7 +2,8 @@
 Sensor Data Service - Business logic for IoT sensor data management
 """
 import uuid
-from datetime import datetime, timedelta
+import zoneinfo
+from datetime import datetime, timedelta, timezone
 from typing import Optional, List, Dict, Any
 
 from sqlalchemy import select, func, and_, desc
@@ -29,9 +30,17 @@ class SensorDataService:
         kandang_id: uuid.UUID,
         recorded_by: Optional[uuid.UUID] = None
     ) -> SensorData:
+        # Pastikan timestamp tersimpan dalam UTC; jika naive, asumsikan WIB (Asia/Jakarta = UTC+7)
+        timestamp = data.timestamp
+        if timestamp.tzinfo is None:
+            wib = zoneinfo.ZoneInfo("Asia/Jakarta")
+            timestamp = timestamp.replace(tzinfo=wib).astimezone(timezone.utc)
+        else:
+            timestamp = timestamp.astimezone(timezone.utc)
+
         sensor_data = SensorData(
             kandang_id=kandang_id,
-            timestamp=data.timestamp,
+            timestamp=timestamp,
             hari_ke=data.hari_ke,
             suhu=data.suhu,
             kelembaban=data.kelembaban,
