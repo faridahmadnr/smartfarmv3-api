@@ -546,3 +546,64 @@ async def test_empty_export_returns_headers_without_error(client: AsyncClient, s
     assert rows_sensor[0][0] == "Tanggal"
     assert rows_sensor[0][1] == "Jam"
     assert rows_sensor[0][12] == "Class"
+
+
+@pytest.mark.asyncio
+async def test_sensor_csv_export_auto_lookup_daily_logs(client: AsyncClient, setup_step9_testbed, db_session: AsyncSession):
+    """
+    Verify sensor CSV export automatically enriches pakan, minum, bobot, populasi, kematian
+    from DailyLog and DeathReport when omitted in the sensor record.
+    """
+    data = setup_step9_testbed
+    kandang_a = data["kandang_a"]
+    token_a = await get_token_for_user(client, data["pemilik_a"].username)
+    headers_a = {"Authorization": f"Bearer {token_a}"}
+
+    # Add daily log for 2026-11-21
+    await client.post(
+        f"/api/v1/daily-logs?kandang_id={kandang_a.id}",
+        headers=headers_a,
+        json={"date": "2026-11-21", "pakan": 75.0, "minum": 150.0, "populasi": 3000, "bobot": 180.0},
+    )
+
+    # Add death report for 2026-11-21 (timestamp in UTC corresponding to 2026-11-21 WIB)
+    await client.post(
+        f"/api/v1/death-reports?kandang_id={kandang_a.id}",
+        headers=headers_a,
+        json={"count": 5, "timestamp": "2026-11-21T03:00:00Z"},
+    )
+
+    # Add sensor reading on 2026-11-21 03:00 UTC (10:00 WIB) with NO operational data
+    s = SensorData(
+        id=uuid.uuid4(),
+        kandang_id=kandang_a.id,
+        timestamp=datetime(2026, 11, 21, 3, 0, 0, tzinfo=timezone.utc),
+        hari_ke=2,
+        suhu=29.5,
+        kelembaban=60.0,
+        amoniak=5.0,
+        death=0,
+        pakan=None,
+        minum=None,
+        bobot=None,
+        populasi=None,
+    )
+    db_session.add(s)
+    await db_session.commit()
+
+    # Export sensor CSV
+    res = await client.get(
+        f"/api/v1/sensor-data/export/csv?kandang_id={kandang_a.id}&start_time=2026-11-21T00:00:00Z",
+        headers=headers_a,
+    )
+    assert res.status_code == 200
+    rows = list(csv.reader(io.StringIO(res.text.lstrip("\ufeff"))))
+    assert len(rows) == 2  # header + 1 row for 2026-11-21
+    r = rows[1]
+    assert r[0] == "2026-11-21"
+    assert r[6] == "75.0"   # Pakan auto-lookup from daily log
+    assert r[7] == "150.0"  # Minum auto-lookup from daily log
+    assert r[8] == "180.0"  # Bobot auto-lookup from daily log
+    assert r[9] == "2995"   # Populasi auto-lookup (3000 - 5 = 2995)
+    assert r[10] == "5"     # Kematian auto-lookup from death reports (5)
+

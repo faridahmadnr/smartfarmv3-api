@@ -715,6 +715,20 @@ async def export_sensor_data_csv(
     service = SensorDataService(db)
     items, class_map = await service.get_all_for_export(kandang.id, start_time, end_time)
 
+    # Auto-lookup operational daily logs and death reports for enrichment
+    from app.services.daily_log_service import DailyLogService
+    daily_service = DailyLogService(db)
+    daily_logs, death_map = await daily_service.get_all_for_export(kandang.id)
+
+    daily_map = {
+        (log.date.strftime("%Y-%m-%d") if hasattr(log.date, "strftime") else str(log.date)): log
+        for log in daily_logs if log.date
+    }
+    death_by_date = {
+        (d.strftime("%Y-%m-%d") if hasattr(d, "strftime") else str(d)): count
+        for d, count in death_map.items()
+    }
+
     output = io.StringIO()
     output.write("\ufeff")  # UTF-8 BOM
     writer = csv.writer(output, delimiter=",")
@@ -750,6 +764,30 @@ async def export_sensor_data_csv(
             tanggal_str = ""
             jam_str = ""
 
+        d_log = daily_map.get(tanggal_str)
+        d_death = death_by_date.get(tanggal_str, 0)
+
+        # Fallback values from daily logs & death reports if omitted in sensor row
+        pakan_val = item.pakan if item.pakan is not None else (d_log.pakan if d_log and d_log.pakan is not None else "")
+        minum_val = item.minum if item.minum is not None else (d_log.minum if d_log and d_log.minum is not None else "")
+        bobot_val = item.bobot if item.bobot is not None else (d_log.bobot if d_log and d_log.bobot is not None else "")
+
+        if item.populasi is not None:
+            populasi_val = item.populasi
+        elif d_log and d_log.populasi is not None:
+            populasi_val = max(0, d_log.populasi - (d_death or 0))
+        else:
+            populasi_val = ""
+
+        if item.death is not None and item.death > 0:
+            kematian_val = item.death
+        elif d_death > 0:
+            kematian_val = d_death
+        elif item.death is not None:
+            kematian_val = item.death
+        else:
+            kematian_val = ""
+
         writer.writerow([
             tanggal_str,
             jam_str,
@@ -757,11 +795,11 @@ async def export_sensor_data_csv(
             f"{item.suhu:.2f}" if item.suhu is not None else "",
             f"{item.kelembaban:.2f}" if item.kelembaban is not None else "",
             f"{item.amoniak:.2f}" if item.amoniak is not None else "",
-            item.pakan if item.pakan is not None else "",
-            item.minum if item.minum is not None else "",
-            item.bobot if item.bobot is not None else "",
-            item.populasi if item.populasi is not None else "",
-            item.death if item.death is not None else "",
+            pakan_val,
+            minum_val,
+            bobot_val,
+            populasi_val,
+            kematian_val,
             kandang.luas if kandang.luas is not None else "",
             class_map.get(item.id, ""),
         ])
