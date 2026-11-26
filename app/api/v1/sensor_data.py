@@ -369,6 +369,33 @@ async def create_sensor_data(
     logger = logging.getLogger(__name__)
 
     sensor_service = SensorDataService(db)
+
+    # Enrich manual sensor input with current operational data if omitted
+    from app.services.death_report_service import DeathReportService
+    from app.services.daily_log_service import DailyLogService
+
+    death_service = DeathReportService(db)
+    today_deaths = await death_service.get_total_today(kandang.id)
+    if data.death == 0 and today_deaths > 0:
+        data.death = today_deaths
+
+    daily_log_service = DailyLogService(db)
+    today_log = await daily_log_service.get_today(kandang.id)
+    last_readings = await sensor_service.get_latest(kandang.id, limit=1)
+
+    if data.populasi is None:
+        if today_log and today_log.populasi is not None:
+            data.populasi = today_log.populasi - today_deaths
+        elif last_readings and last_readings[-1].populasi is not None:
+            data.populasi = last_readings[-1].populasi
+
+    if data.pakan is None and today_log and today_log.pakan is not None:
+        data.pakan = today_log.pakan
+    if data.minum is None and today_log and today_log.minum is not None:
+        data.minum = today_log.minum
+    if data.bobot is None and today_log and today_log.bobot is not None:
+        data.bobot = today_log.bobot
+
     sensor_data = await sensor_service.create(data, kandang_id=kandang.id, recorded_by=current_user.id)
 
     auto_prediction_results = {}
