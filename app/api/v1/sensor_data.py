@@ -89,7 +89,7 @@ async def create_sensor_data_iot(
         today_populasi = None
 
     sensor_create = SensorDataCreate(
-        timestamp=datetime.now(),
+        timestamp=datetime.now(timezone.utc),
         hari_ke=hari_ke,
         suhu=data.temperature,
         kelembaban=data.humidity,
