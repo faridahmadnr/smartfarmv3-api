@@ -82,9 +82,9 @@ async def create_sensor_data_iot(
 
     last_readings = await sensor_service.get_latest(kandang.id, limit=1)
     if today_log and today_log.populasi is not None:
-        today_populasi = today_log.populasi - today_deaths
+        today_populasi = max(0, today_log.populasi - today_deaths)
     elif last_readings and last_readings[-1].populasi is not None:
-        today_populasi = last_readings[-1].populasi
+        today_populasi = max(0, last_readings[-1].populasi)
     else:
         today_populasi = None
 
@@ -385,9 +385,9 @@ async def create_sensor_data(
 
     if data.populasi is None:
         if today_log and today_log.populasi is not None:
-            data.populasi = today_log.populasi - today_deaths
+            data.populasi = max(0, today_log.populasi - today_deaths)
         elif last_readings and last_readings[-1].populasi is not None:
-            data.populasi = last_readings[-1].populasi
+            data.populasi = max(0, last_readings[-1].populasi)
 
     if data.pakan is None and today_log and today_log.pakan is not None:
         data.pakan = today_log.pakan

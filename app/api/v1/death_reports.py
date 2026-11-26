@@ -37,7 +37,25 @@ async def report_death(
     kandang: Kandang = Depends(get_single_kandang_for_user),
     db: AsyncSession = Depends(get_db),
 ):
+    from app.services.daily_log_service import DailyLogService
+    daily_log_service = DailyLogService(db)
+    today_log = await daily_log_service.get_today(kandang.id)
     service = DeathReportService(db)
+
+    if today_log and today_log.populasi is not None:
+        today_deaths = await service.get_total_today(kandang.id)
+        sisa_populasi = max(0, today_log.populasi - today_deaths)
+        if sisa_populasi == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Tidak dapat melaporkan kematian karena sisa populasi ayam hari ini sudah 0 ekor.",
+            )
+        if data.count > sisa_populasi:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Jumlah kematian ({data.count}) melebihi sisa populasi ayam saat ini ({sisa_populasi} ekor).",
+            )
+
     report = await service.create(data, kandang_id=kandang.id, reported_by=current_user.id)
     return success_response(
         data=DeathReportResponse.model_validate(report),
