@@ -607,3 +607,32 @@ async def test_sensor_csv_export_auto_lookup_daily_logs(client: AsyncClient, set
     assert r[9] == "2995"   # Populasi auto-lookup (3000 - 5 = 2995)
     assert r[10] == "5"     # Kematian auto-lookup from death reports (5)
 
+
+@pytest.mark.asyncio
+async def test_create_sensor_data_future_timestamp_rejected(client: AsyncClient, setup_step9_testbed):
+    """
+    Verify manual sensor data submission rejects timestamps in the future (> now + 5 min).
+    """
+    data = setup_step9_testbed
+    kandang_a = data["kandang_a"]
+    token_a = await get_token_for_user(client, data["pemilik_a"].username)
+    headers_a = {"Authorization": f"Bearer {token_a}"}
+
+    # 1 hour into the future
+    future_time = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+
+    res = await client.post(
+        f"/api/v1/sensor-data?kandang_id={kandang_a.id}",
+        headers=headers_a,
+        json={
+            "timestamp": future_time,
+            "hari_ke": 1,
+            "suhu": 28.0,
+            "kelembaban": 65.0,
+            "amoniak": 2.0,
+        },
+    )
+    assert res.status_code == 400
+    assert "tidak boleh melebihi waktu saat ini" in res.json().get("detail", "")
+
+

@@ -368,6 +368,19 @@ async def create_sensor_data(
 
     logger = logging.getLogger(__name__)
 
+    # Validation: prevent future timestamps (tolerance 5 minutes for clock skew)
+    now_utc = datetime.now(timezone.utc)
+    ts = data.timestamp
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    else:
+        ts = ts.astimezone(timezone.utc)
+    if ts > now_utc + timedelta(minutes=5):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Waktu pencatatan data sensor tidak boleh melebihi waktu saat ini.",
+        )
+
     sensor_service = SensorDataService(db)
 
     # Enrich manual sensor input with current operational data if omitted
