@@ -1,13 +1,40 @@
 import uuid
-from datetime import datetime, date
-from typing import Optional, List
+import zoneinfo
+from datetime import datetime, date, timezone
+from typing import Optional, List, Dict, Tuple
 
-from sqlalchemy import select, func, desc
+from sqlalchemy import select, func, desc, asc
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.daily_log import DailyLog
+from app.models.death_report import DeathReport
 from app.schemas.daily_log import DailyLogCreate
 
+WIB_TZ = zoneinfo.ZoneInfo("Asia/Jakarta")
+
+
+def calculate_hari_ke_daily_log(
+    log_date: Optional[date],
+    tanggal_mulai_siklus: Optional[datetime],
+) -> Optional[int]:
+    """
+    Hitung nilai 'Hari ke-' pada daily log berdasarkan tanggal_mulai_siklus.
+    Rumus: max(1, (log_date - siklus_date).days + 1)
+    - Konversi tanggal_mulai_siklus (UTC) ke Asia/Jakarta SEBELUM .date().
+    - Timestamp tanpa tzinfo dianggap UTC.
+    - Jika tanggal_mulai_siklus kosong -> return None.
+    """
+    if tanggal_mulai_siklus is None or log_date is None:
+        return None
+
+    if tanggal_mulai_siklus.tzinfo is None:
+        siklus_utc = tanggal_mulai_siklus.replace(tzinfo=timezone.utc)
+    else:
+        siklus_utc = tanggal_mulai_siklus.astimezone(timezone.utc)
+
+    siklus_date = siklus_utc.astimezone(WIB_TZ).date()
+    delta_days = (log_date - siklus_date).days
+    return max(1, delta_days + 1)
 
 
 class DailyLogService:
@@ -112,3 +139,45 @@ class DailyLogService:
             .limit(per_page)
         )
         return list(result.scalars().all()), total
+
+    async def get_all_for_export(
+        self,
+        kandang_id: uuid.UUID,
+        start_date: Optional[date] = None,
+        end_date: Optional[date] = None,
+    ) -> Tuple[List[DailyLog], Dict[date, int]]:
+        filters = [DailyLog.kandang_id == kandang_id]
+        if start_date:
+            filters.append(DailyLog.date >= start_date)
+        if end_date:
+            filters.append(DailyLog.date <= end_date)
+
+        result = await self.db.execute(
+            select(DailyLog)
+            .where(*filters)
+            .order_by(asc(DailyLog.date))
+        )
+        logs = list(result.scalars().all())
+
+        death_filters = [DeathReport.kandang_id == kandang_id]
+        if start_date:
+            death_filters.append(func.date(DeathReport.timestamp) >= start_date)
+        if end_date:
+            death_filters.append(func.date(DeathReport.timestamp) <= end_date)
+
+        death_result = await self.db.execute(
+            select(
+                func.date(DeathReport.timestamp).label("death_date"),
+                func.sum(DeathReport.count).label("total_deaths"),
+            )
+            .where(*death_filters)
+            .group_by(func.date(DeathReport.timestamp))
+        )
+        death_map: Dict[date, int] = {}
+        for row in death_result.all():
+            d_date = row.death_date
+            if isinstance(d_date, str):
+                d_date = datetime.strptime(d_date, "%Y-%m-%d").date()
+            death_map[d_date] = int(row.total_deaths or 0)
+
+        return logs, death_map

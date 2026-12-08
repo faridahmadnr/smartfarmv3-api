@@ -2,10 +2,11 @@
 Sensor Data Service - Business logic for IoT sensor data management
 """
 import uuid
-from datetime import datetime, timedelta
-from typing import Optional, List, Dict, Any
+import zoneinfo
+from datetime import datetime, timedelta, timezone
+from typing import Optional, List, Dict, Any, Tuple
 
-from sqlalchemy import select, func, and_, desc
+from sqlalchemy import select, func, and_, desc, case
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.sensor_data import SensorData
@@ -15,6 +16,21 @@ from app.schemas.sensor_data import (
     SensorDataManualUpdate,
     SensorDataStats,
 )
+
+
+def map_classification_class(raw_val: Optional[str]) -> str:
+    """
+    Petakan nilai kolom prediction untuk type 'classification' ke 'Normal' atau 'Abnormal' secara eksplisit.
+    Nilai tak dikenal / None / kosong -> "".
+    """
+    if not raw_val:
+        return ""
+    val_clean = str(raw_val).strip()
+    if val_clean.lower() == "normal":
+        return "Normal"
+    elif val_clean.lower() == "abnormal":
+        return "Abnormal"
+    return ""
 
 
 class SensorDataService:
@@ -29,9 +45,17 @@ class SensorDataService:
         kandang_id: uuid.UUID,
         recorded_by: Optional[uuid.UUID] = None
     ) -> SensorData:
+        # Pastikan timestamp tersimpan dalam UTC; jika naive, asumsikan WIB (Asia/Jakarta = UTC+7)
+        timestamp = data.timestamp
+        if timestamp.tzinfo is None:
+            wib = zoneinfo.ZoneInfo("Asia/Jakarta")
+            timestamp = timestamp.replace(tzinfo=wib).astimezone(timezone.utc)
+        else:
+            timestamp = timestamp.astimezone(timezone.utc)
+
         sensor_data = SensorData(
             kandang_id=kandang_id,
-            timestamp=data.timestamp,
+            timestamp=timestamp,
             hari_ke=data.hari_ke,
             suhu=data.suhu,
             kelembaban=data.kelembaban,
@@ -96,7 +120,7 @@ class SensorDataService:
         # Count total
         count_query = select(func.count()).select_from(query.subquery())
         total_result = await self.db.execute(count_query)
-        total = total_result.scalar()
+        total = total_result.scalar() or 0
         
         # Get paginated results
         query = query.order_by(desc(SensorData.timestamp))
@@ -265,3 +289,57 @@ class SensorDataService:
             }
             for d in data
         ]
+
+    async def get_all_for_export(
+        self,
+        kandang_id: uuid.UUID,
+        start_time: Optional[datetime] = None,
+        end_time: Optional[datetime] = None,
+        limit: int = 50000,
+    ) -> Tuple[List[SensorData], Dict[uuid.UUID, str]]:
+        """
+        Get all sensor data records for export beserta mapping Class (Normal/Abnormal).
+        Class di-query dalam batch 500 ID untuk menghindari query N+1 dan dibatasi
+        ke sensor kandang yang sudah tervalidasi.
+        Prioritas model_type 'ml' lalu 'dl'.
+        """
+        query = select(SensorData).where(SensorData.kandang_id == kandang_id)
+        if start_time:
+            query = query.where(SensorData.timestamp >= start_time)
+        if end_time:
+            query = query.where(SensorData.timestamp <= end_time)
+        query = query.order_by(SensorData.timestamp.asc()).limit(limit)
+        result = await self.db.execute(query)
+        items = list(result.scalars().all())
+
+        if not items:
+            return [], {}
+
+        sensor_ids = [item.id for item in items]
+        class_map: Dict[uuid.UUID, str] = {}
+        chunk_size = 500
+
+        from app.models.prediction import Prediction
+
+        for i in range(0, len(sensor_ids), chunk_size):
+            chunk = sensor_ids[i:i + chunk_size]
+            pred_query = (
+                select(Prediction.sensor_data_id, Prediction.prediction, Prediction.model_type)
+                .where(
+                    Prediction.kandang_id == kandang_id,
+                    Prediction.type == "classification",
+                    Prediction.sensor_data_id.in_(chunk),
+                )
+                .order_by(
+                    case((Prediction.model_type == "ml", 1), (Prediction.model_type == "dl", 2), else_=3),
+                    Prediction.created_at.desc(),
+                )
+            )
+            pred_res = await self.db.execute(pred_query)
+            for row in pred_res.all():
+                s_id = row.sensor_data_id
+                if s_id and s_id not in class_map:
+                    raw_val = row.prediction
+                    class_map[s_id] = map_classification_class(raw_val)
+
+        return items, class_map
